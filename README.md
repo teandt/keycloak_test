@@ -377,10 +377,3 @@ EntraID を Identity Provider として設定するには：
 - [RFC 8252 - OAuth 2.0 for Native Apps](https://tools.ietf.org/html/rfc8252)
 - [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html)
 
-## ライセンス
-
-MIT
-
-## 作成者
-
-Keycloak OAuth2 Test Suite Contributors
