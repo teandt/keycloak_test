@@ -50,6 +50,7 @@ keycloak_test/
 │   ├── main.go
 │   ├── go.mod
 │   └── go.sum
+├── .env                          # 環境設定
 └── scripts/
     ├── quickstart.sh             # クイックスタート
     ├── setup_keycloak.sh         # Keycloak 初期設定
@@ -64,17 +65,27 @@ keycloak_test/
 - Go 1.21 以上
 - curl
 
+### 0. サーバ名を設定（オプション）
+
+`.env` ファイルで `SERVER_NAME` を設定します。
+
+```bash
+# .env
+SERVER_NAME=localhost  # または localhost、ホスト名など
+```
+
 ### 1. Keycloak を起動
 
 ```bash
 docker-compose up -d
 ```
 
-Keycloak は `http://localhost:8080` で起動します。
+Keycloak は `http://{SERVER_NAME}:8080` で起動します。
 
 ### 2. Keycloak を設定
 
-Admin Console にアクセス: `http://localhost:8080/admin`
+`.env` で設定した `SERVER_NAME` に合わせて Admin Console にアクセスします:
+- `http://{SERVER_NAME}:8080/admin`
 - ユーザ: `admin`
 - パスワード: `admin`
 
@@ -93,7 +104,7 @@ Admin Console にアクセス: `http://localhost:8080/admin`
 7. Direct access grants disabled: ON
 8. Save をクリック
 9. PKCE Code Challenge Method: S256 に設定
-10. Valid redirect URIs: `http://localhost:3000/callback`
+10. Valid redirect URIs: `http://{SERVER_NAME}:3000/callback` (.env の SERVER_NAME に合わせる)
 11. Save
 
 ### 3. クライアント・サーバをビルド
@@ -107,40 +118,33 @@ cd ..
 ### 4. サーバを起動（ターミナル 1）
 
 ```bash
-./bin/server \
-    --keycloak-url=http://localhost:8080 \
-    --realm=test-realm \
-    --port=8081 \
-    --debug
+./bin/server --realm=test-realm --port=8081 --debug
 ```
 
-出力:
+出力例:
 ```
 Server starting on :8081
 Keycloak URL: http://localhost:8080
 Realm: test-realm
 ```
 
+**注:** Keycloak URL は `.env` の `SERVER_NAME` から自動的に構築されます。
+
 ### 5. クライアントでログイン（ターミナル 2）
 
 ```bash
-./bin/client \
-    --keycloak-url=http://localhost:8080 \
-    --realm=test-realm \
-    --client-id=client-app \
-    auth
+./bin/client --realm=test-realm --client-id=client-app auth
 ```
 
 ブラウザが開き、Keycloak ログイン画面が表示されます。
 ユーザでログインするか、EntraID を設定している場合はそれでログインします。
 
+**注:** Keycloak URL と Redirect URI は `.env` の `SERVER_NAME` から自動的に構築されます。
+
 ### 6. トークン情報を確認
 
 ```bash
-./bin/client \
-    --keycloak-url=http://localhost:8080 \
-    --realm=test-realm \
-    info
+./bin/client --realm=test-realm info
 ```
 
 出力例:
@@ -162,10 +166,7 @@ exp: 1704124200
 ### 7. 保護されたエンドポイントを呼び出し
 
 ```bash
-./bin/client \
-    --keycloak-url=http://localhost:8080 \
-    --realm=test-realm \
-    call-api --endpoint=test --server-url=http://localhost:8081
+./bin/client --realm=test-realm call-api --endpoint=test
 ```
 
 出力例:
@@ -181,7 +182,19 @@ Response:
 }
 ```
 
+**注:** サーバ URL も `.env` の `SERVER_NAME` から自動的に構築されます。
+
 ## クライアント コマンド
+
+### 共通フラグ
+
+以下のフラグは全てのコマンドで使用可能です。デフォルト値は `.env` の `SERVER_NAME` から自動的に構築されます：
+
+- `--keycloak-url`: Keycloak URL (デフォルト: `http://{SERVER_NAME}:8080`)
+- `--realm`: Realm 名 (デフォルト: `master`)
+- `--client-id`: Client ID (デフォルト: `client-app`)
+- `--redirect-uri`: Redirect URI (デフォルト: `http://{SERVER_NAME}:3000/callback`)
+- `--debug`: デバッグモード
 
 ### `client auth`
 OAuth2 Authorization Code Flow を開始
@@ -190,12 +203,10 @@ OAuth2 Authorization Code Flow を開始
 ./bin/client auth [FLAGS]
 ```
 
-**フラグ:**
-- `--keycloak-url`: Keycloak URL (デフォルト: `http://localhost:8080`)
-- `--realm`: Realm 名 (デフォルト: `master`)
-- `--client-id`: Client ID (デフォルト: `client-app`)
-- `--redirect-uri`: Redirect URI (デフォルト: `http://localhost:3000/callback`)
-- `--debug`: デバッグモード
+**使用例:**
+```bash
+./bin/client --realm=test-realm --client-id=client-app auth
+```
 
 ### `client info`
 キャッシュされたトークン情報を表示
@@ -215,13 +226,18 @@ JWT ペイロードをデコードして表示します。
 
 **フラグ:**
 - `-e, --endpoint`: エンドポイント名 (デフォルト: `test`)
-- `-s, --server-url`: サーバ URL (デフォルト: `http://localhost:8081`)
+- `-s, --server-url`: サーバ URL (デフォルト: `http://{SERVER_NAME}:8081`)
 
 **利用可能なエンドポイント:**
 - `/test`: 基本的なトークン検証テスト
 - `/users`: ユーザ一覧取得
 - `/admin`: 管理者のみアクセス可能
 - `/protected`: 保護されたリソース
+
+**使用例:**
+```bash
+./bin/client --realm=test-realm call-api --endpoint=test
+```
 
 ### `client refresh`
 Refresh Token を使用して新しい Access Token を取得
@@ -243,43 +259,45 @@ Refresh Token を使用して新しい Access Token を取得
 ヘルスチェック（認証不要）
 
 ```bash
-curl http://localhost:8081/
+curl http://{SERVER_NAME}:8081/
 ```
 
 ### `GET /test`
 基本的なトークン検証テスト（認証必須）
 
 ```bash
-curl -H "Authorization: Bearer <token>" http://localhost:8081/test
+curl -H "Authorization: Bearer <token>" http://{SERVER_NAME}:8081/test
 ```
 
 ### `GET /users`
 ユーザ一覧取得（認証必須）
 
 ```bash
-curl -H "Authorization: Bearer <token>" http://localhost:8081/users
+curl -H "Authorization: Bearer <token>" http://{SERVER_NAME}:8081/users
 ```
 
 ### `GET /admin`
 管理者のみアクセス可能（認証必須、admin ロール必須）
 
 ```bash
-curl -H "Authorization: Bearer <token>" http://localhost:8081/admin
+curl -H "Authorization: Bearer <token>" http://{SERVER_NAME}:8081/admin
 ```
 
 ### `GET /protected`
 保護されたリソース（認証必須）
 
 ```bash
-curl -H "Authorization: Bearer <token>" http://localhost:8081/protected
+curl -H "Authorization: Bearer <token>" http://{SERVER_NAME}:8081/protected
 ```
 
 ### `GET /.well-known/jwks.json`
 JWKS エンドポイント（認証不要）
 
 ```bash
-curl http://localhost:8081/.well-known/jwks.json
+curl http://{SERVER_NAME}:8081/.well-known/jwks.json
 ```
+
+**注:** `{SERVER_NAME}` は `.env` で設定した値に置き換えてください。
 
 ## テストシナリオ
 
@@ -310,7 +328,7 @@ docker-compose logs keycloak
 
 1. Keycloak の Redirect URI が正しく設定されているか確認
 2. ファイアウォール設定を確認
-3. Localhost の解決を確認: `ping localhost`
+3. `{SERVER_NAME}` が正しく解決されるか確認: `ping {SERVER_NAME}`
 
 ### トークン検証失敗 (401)
 

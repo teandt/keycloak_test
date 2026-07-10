@@ -52,3 +52,5 @@ server/.env
 *.pem
 *.crt
 *.key
+
+.env

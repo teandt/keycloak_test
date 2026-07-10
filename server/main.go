@@ -45,6 +45,7 @@ type AppUser struct {
 
 var (
 	keycloakURL string
+	serverName  string
 	realm       string
 	audience    string
 	port        string
@@ -54,7 +55,8 @@ var (
 )
 
 func init() {
-	keycloakURL = "http://localhost:8080"
+	serverName = mustReadEnv("SERVER_NAME")
+	keycloakURL = fmt.Sprintf("http://%s:8080", serverName)
 	realm = "master"
 	audience = "server-app"
 	port = "8081"
@@ -419,4 +421,42 @@ func (v *JWTValidator) GetJWKS() ([]byte, error) {
 func hashCodeVerifier(verifier string) string {
 	hash := sha256.Sum256([]byte(verifier))
 	return base64.RawURLEncoding.EncodeToString(hash[:])
+}
+
+func readEnv(key string) string {
+	// Try to read .env file from different possible locations
+	possiblePaths := []string{
+		".env",
+		"env/.env",
+		"./env/.env",
+		"../env/.env",
+	}
+
+	for _, path := range possiblePaths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+
+		lines := strings.Split(string(data), "\n")
+		for _, line := range lines {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			parts := strings.SplitN(line, "=", 2)
+			if len(parts) == 2 && strings.TrimSpace(parts[0]) == key {
+				return strings.TrimSpace(parts[1])
+			}
+		}
+	}
+	return ""
+}
+
+func mustReadEnv(key string) string {
+	value := readEnv(key)
+	if value == "" {
+		log.Fatalf("%s is not set in env/.env", key)
+	}
+	return value
 }

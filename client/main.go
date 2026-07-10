@@ -30,6 +30,7 @@ type TokenCache struct {
 
 var (
 	keycloakURL    string
+	serverName     string
 	realm          string
 	clientID       string
 	redirectURI    string
@@ -42,10 +43,11 @@ var (
 )
 
 func init() {
-	keycloakURL = "http://localhost:8080"
+	serverName = mustReadEnv("SERVER_NAME")
+	keycloakURL = fmt.Sprintf("http://%s:8080", serverName)
 	realm = "master"
 	clientID = "client-app"
-	redirectURI = "http://localhost:3000/callback"
+	redirectURI = fmt.Sprintf("http://%s:3000/callback", serverName)
 	callbackPort = "3000"
 	debug = false
 
@@ -114,8 +116,10 @@ func main() {
 	rootCmd.PersistentFlags().StringVar(&redirectURI, "redirect-uri", redirectURI, "OAuth2 redirect URI")
 	rootCmd.PersistentFlags().StringVar(&callbackPort, "callback-port", callbackPort, "Port for callback server")
 
+	defaultServerURL := fmt.Sprintf("http://%s:8081", serverName)
+
 	callAPICmd.Flags().StringP("endpoint", "e", "test", "API endpoint to call")
-	callAPICmd.Flags().StringP("server-url", "s", "http://localhost:8081", "Server application URL")
+	callAPICmd.Flags().StringP("server-url", "s", defaultServerURL, "Server application URL")
 
 	rootCmd.AddCommand(authCmd, infoCmd, callAPICmd, refreshCmd, logoutCmd)
 
@@ -488,4 +492,42 @@ func loadTokenCache() (*TokenCache, error) {
 		return nil, err
 	}
 	return &token, nil
+}
+
+func readEnv(key string) string {
+	// Try to read .env file from different possible locations
+	possiblePaths := []string{
+		".env",
+		"env/.env",
+		"./env/.env",
+		"../env/.env",
+	}
+
+	for _, path := range possiblePaths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+
+		lines := strings.Split(string(data), "\n")
+		for _, line := range lines {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			parts := strings.SplitN(line, "=", 2)
+			if len(parts) == 2 && strings.TrimSpace(parts[0]) == key {
+				return strings.TrimSpace(parts[1])
+			}
+		}
+	}
+	return ""
+}
+
+func mustReadEnv(key string) string {
+	value := readEnv(key)
+	if value == "" {
+		log.Fatalf("%s is not set in env/.env", key)
+	}
+	return value
 }
