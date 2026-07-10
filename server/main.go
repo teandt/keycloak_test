@@ -1,8 +1,6 @@
-package server
 package main
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -28,11 +26,11 @@ type JWTValidator struct {
 
 type JWKSResponse struct {
 	Keys []struct {
-		Kty string `json:"kty"`
-		Use string `json:"use"`
-		Kid string `json:"kid"`
-		N   string `json:"n"`
-		E   string `json:"e"`
+		Kty string   `json:"kty"`
+		Use string   `json:"use"`
+		Kid string   `json:"kid"`
+		N   string   `json:"n"`
+		E   string   `json:"e"`
 		X5c []string `json:"x5c"`
 	} `json:"keys"`
 }
@@ -124,7 +122,7 @@ func runServer(cmd *cobra.Command, args []string) error {
 func handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"status": "ok",
+		"status":    "ok",
 		"timestamp": time.Now(),
 	})
 }
@@ -152,9 +150,9 @@ func handleTest(w http.ResponseWriter, r *http.Request, claims jwt.MapClaims) {
 	}
 
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"message": "Token verification successful",
-		"user_id": userID,
-		"email": email,
+		"message":   "Token verification successful",
+		"user_id":   userID,
+		"email":     email,
 		"token_exp": time.Unix(exp, 0).Format(time.RFC3339),
 		"token_iss": iss,
 	})
@@ -165,16 +163,16 @@ func handleUsers(w http.ResponseWriter, r *http.Request, claims jwt.MapClaims) {
 
 	users := []map[string]interface{}{
 		{
-			"id": "test-user",
-			"email": "test@example.com",
+			"id":       "test-user",
+			"email":    "test@example.com",
 			"username": "test",
-			"roles": []string{"user"},
+			"roles":    []string{"user"},
 		},
 		{
-			"id": "admin-user",
-			"email": "admin@example.com",
+			"id":       "admin-user",
+			"email":    "admin@example.com",
 			"username": "admin",
-			"roles": []string{"user", "admin"},
+			"roles":    []string{"user", "admin"},
 		},
 	}
 
@@ -231,8 +229,8 @@ func handleProtected(w http.ResponseWriter, r *http.Request, claims jwt.MapClaim
 	w.Header().Set("Content-Type", "application/json")
 
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"message": "Protected resource accessed",
-		"user_id": claims["sub"].(string),
+		"message":   "Protected resource accessed",
+		"user_id":   claims["sub"].(string),
 		"timestamp": time.Now(),
 	})
 }
@@ -332,7 +330,7 @@ func (v *JWTValidator) ValidateToken(tokenString string) (jwt.MapClaims, error) 
 	if !ok {
 		return nil, fmt.Errorf("missing audience claim")
 	}
-	
+
 	audMatch := false
 	switch a := aud.(type) {
 	case string:
@@ -347,7 +345,7 @@ func (v *JWTValidator) ValidateToken(tokenString string) (jwt.MapClaims, error) 
 			}
 		}
 	}
-	
+
 	if !audMatch {
 		return nil, fmt.Errorf("audience mismatch: expected %s", v.Audience)
 	}

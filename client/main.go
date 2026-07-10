@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -459,11 +460,8 @@ func generateCodeVerifier() string {
 
 func generateCodeChallenge(verifier string) string {
 	// RFC 7636: S256 method
-	bytes := []byte(verifier)
-	hash := make([]byte, 32)
-	// Simple SHA256 implementation would be needed here
-	// For now, using base64url encoding of the verifier (simplified)
-	return base64.RawURLEncoding.EncodeToString(bytes)
+	h := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(h[:])
 }
 
 func generateState() string {
