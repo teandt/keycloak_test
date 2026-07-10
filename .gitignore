@@ -1,0 +1,54 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.so.*
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+.coverage
+
+# Dependency directories
+vendor/
+
+# Go workspace file
+go.work
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Project specific
+bin/
+.env
+.env.local
+
+# Token cache
+~/.keycloak_test_token
+.keycloak_test_token
+
+# Docker
+docker-compose.override.yml
+keycloak_data/
+postgres_data/
+
+# Test artifacts
+*.log
+test-results/
+coverage/
+
+# Client/server specific
+client/.env
+server/.env
+*.pem
+*.crt
+*.key
