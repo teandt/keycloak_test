@@ -2,6 +2,7 @@
 
 ひとまずSAML連係の勉強用。  
 EntraID と Keycloak を組み合わせた OAuth2 Authorization Code Flow + PKCE の認証・認可フローをテストするためのツールセット。  
+EntraID連係はまだテスト未実施
 
 ## 概要
 
