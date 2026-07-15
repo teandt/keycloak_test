@@ -347,16 +347,79 @@ docker-compose logs keycloak
 
 ## EntraID との連携設定
 
-EntraID を Identity Provider として設定するには：
+Entra ID を OpenID Connect の Identity Provider として Keycloak に連携します。以降の例では、Keycloak の Realm を `test-realm`、Keycloak の公開URLを `http://{SERVER_NAME}:8080` とします。Entra ID 側から到達できる Keycloak のURLを使用してください。本番環境では必ず HTTPS を使用します。
 
-1. Keycloak Admin Console → Identity Providers
-2. Add Provider → Microsoft Azure AD
-3. Azure AD でアプリケーション登録
-4. Client ID と Secret を取得
-5. Redirect URI を設定
-6. First Broker Login Flow を設定
+### 1. Entra ID でアプリ登録を作成
 
-詳細は [Keycloak 公式ドキュメント](https://www.keycloak.org/docs/latest/server_admin/#microsoft-azure-ad) を参照。
+1. [Microsoft Entra 管理センター](https://entra.microsoft.com/) で対象テナントを開き、**アプリの登録** → **新規登録** を選択します。
+2. 任意の名前（例: `keycloak-broker`）を入力します。
+3. アカウントの種類を選択します。
+   - 同一テナントのユーザーだけを許可する場合: **この組織ディレクトリ内のアカウントのみ**
+   - 複数テナントのユーザーを許可する場合: 要件に合うマルチテナントの選択肢
+4. **リダイレクト URI** は「Web」を選択し、次を登録します。
+
+   ```text
+   http://{SERVER_NAME}:8080/realms/test-realm/broker/azure/endpoint
+   ```
+
+   `azure` は後述する Keycloak の Identity Provider Alias です。Alias を変更した場合は、その値に合わせて URI も変更してください。
+5. 登録後、**概要** から次の値を控えます。
+   - **アプリケーション (クライアント) ID**
+   - **ディレクトリ (テナント) ID**
+6. **証明書とシークレット** → **新しいクライアント シークレット** を作成し、シークレットの**値**を安全な場所に保管します。値は作成直後にしか表示されません。
+
+### 2. Keycloak に Identity Provider を登録
+
+1. Keycloak Admin Console (`http://{SERVER_NAME}:8080/admin`) にログインし、`test-realm` を選択します。
+2. **Identity Providers** → **Add provider** → **Microsoft Azure AD** を選択します。
+3. 以下を設定して保存します。
+
+   | Keycloak の項目 | 設定値 |
+   | --- | --- |
+   | Alias | `azure` |
+   | Display name | `Entra ID`（任意） |
+   | Client ID | Entra ID の「アプリケーション (クライアント) ID」 |
+   | Client Secret | 作成したクライアントシークレットの値 |
+   | Tenant ID | Entra ID の「ディレクトリ (テナント) ID」 |
+   | Default Scopes | `openid profile email` |
+   | Trust Email | Entra ID 側でメールアドレスの検証を信頼できる場合のみ ON |
+
+4. 保存後に表示される **Redirect URI** が、Entra ID のアプリ登録に設定した URI と完全に一致することを確認します。
+
+> **重要:** Client Secret は `.env`、README、Git のコミットに保存しないでください。Keycloak Admin Console で直接入力するか、運用環境ではシークレット管理サービスを利用してください。
+
+### 3. 初回ログインと属性マッピングを設定
+
+- 初回の Entra ID ログイン時は、既定の **First Broker Login Flow** により Keycloak ユーザーが作成または既存ユーザーとリンクされます。メールアドレスを一意の照合キーとして使う場合は、Keycloak と Entra ID でメールアドレスが取得できることを確認してください。
+- `email`、`preferred_username`、氏名などをトークンに含める必要がある場合は、Identity Provider の **Mappers** で Entra ID の claim を Keycloak のユーザー属性へマッピングします。さらに Keycloak Client Scope の Protocol Mapper を設定して、必要なユーザー属性を Access Token／ID Token に追加します。
+- Microsoft Graph の追加権限やグループ情報が必要な場合は、Entra ID の **API のアクセス許可** で必要最小限の委任されたアクセス許可を追加し、テナントの管理者同意が必要かを確認します。グループを認可に使用する場合は、Entra ID の Token Configuration と Keycloak の mapper を併せて設定してください。
+
+### 4. 動作確認
+
+1. `client-app` の Redirect URI が `http://{SERVER_NAME}:3000/callback` に設定されていることを確認します。
+2. クライアントから認証を開始します。
+
+   ```bash
+   ./bin/client --realm=test-realm --client-id=client-app auth
+   ```
+
+3. Keycloak のログイン画面で **Entra ID** を選択し、Entra ID のユーザーで認証します。
+4. コールバック後にトークンの claim を確認します。
+
+   ```bash
+   ./bin/client --realm=test-realm info
+   ```
+
+   `sub`、`email`、`preferred_username` が想定どおりに含まれることを確認してください。
+
+### よくある設定エラー
+
+- **AADSTS50011（Redirect URI の不一致）**: Entra ID のリダイレクト URI と Keycloak が表示する Redirect URI を、スキーム・ホスト名・ポート・パスまで完全に一致させます。
+- **ログイン画面に Entra ID が表示されない**: Identity Provider が有効であること、および Realm の Browser Flow で IdP リダイレクトを強制していないことを確認します。
+- **メールアドレスまたは名前がトークンにない**: Entra ID から返却される claim、Identity Provider Mapper、Client Scope の Protocol Mapper を順に確認します。
+- **シークレットのエラー**: Client Secret の「値」を設定していること、有効期限が切れていないことを確認します。シークレット ID は認証には使用できません。
+
+詳細は [Keycloak の Microsoft Azure AD Identity Provider ドキュメント](https://www.keycloak.org/docs/latest/server_admin/#microsoft-azure-ad) および [Microsoft Entra ID のアプリ登録ドキュメント](https://learn.microsoft.com/entra/identity-platform/quickstart-register-app) を参照してください。
 
 ## セキュリティに関する注意
 
