@@ -116,6 +116,25 @@ cd ../server && go build -o ../bin/server
 cd ..
 ```
 
+### サーバーの JWT 検証テスト
+
+`server/main_test.go` には、JWT の署名検証と claims 検証のテストが含まれています。テストでは `httptest` の JWKS サーバーを使用するため、Keycloak や Docker Compose を起動せずに実行できます。
+
+`server` ディレクトリで以下を実行してください。`SERVER_NAME` はパッケージ初期化時に参照されるため、テストにも設定します。
+
+```bash
+cd server
+SERVER_NAME=localhost go test ./...
+```
+
+race 検査を有効にする場合:
+
+```bash
+SERVER_NAME=localhost go test -race ./...
+```
+
+テストでは、正常な署名付きトークンに加えて、payload 改変、`alg=none`、未知の `kid`、issuer/audience 不一致が拒否されることを確認します。
+
 ### 4. サーバを起動（ターミナル 1）
 
 ```bash

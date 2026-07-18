@@ -1,15 +1,18 @@
 package main
 
 import (
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -20,19 +23,24 @@ type JWTValidator struct {
 	KeycloakURL string
 	Realm       string
 	Audience    string
-	jwksCache   map[string]interface{}
+	jwksCache   map[string]*rsa.PublicKey
+	jwksBody    []byte
 	cacheTTL    time.Time
+	jwksMu      sync.RWMutex
+}
+
+type JWKSKey struct {
+	Kty string   `json:"kty"`
+	Use string   `json:"use"`
+	Alg string   `json:"alg"`
+	Kid string   `json:"kid"`
+	N   string   `json:"n"`
+	E   string   `json:"e"`
+	X5c []string `json:"x5c"`
 }
 
 type JWKSResponse struct {
-	Keys []struct {
-		Kty string   `json:"kty"`
-		Use string   `json:"use"`
-		Kid string   `json:"kid"`
-		N   string   `json:"n"`
-		E   string   `json:"e"`
-		X5c []string `json:"x5c"`
-	} `json:"keys"`
+	Keys []JWKSKey `json:"keys"`
 }
 
 type AppUser struct {
@@ -306,10 +314,17 @@ func (v *JWTValidator) ValidateToken(tokenString string) (jwt.MapClaims, error) 
 		log.Println("[DEBUG] Validating token")
 	}
 
-	// Parse JWT without verification first to get headers
-	token, _, err := jwt.NewParser().ParseUnverified(tokenString, jwt.MapClaims{})
+	// ParseWithClaims verifies the signature before the claims are used below.
+	// Restricting the algorithm prevents an attacker from selecting an unexpected
+	// signing method through the token header.
+	token, err := jwt.NewParser(
+		jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Alg()}),
+	).ParseWithClaims(tokenString, jwt.MapClaims{}, v.signingKey)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse token: %w", err)
+		return nil, fmt.Errorf("failed to parse and verify token: %w", err)
+	}
+	if !token.Valid {
+		return nil, fmt.Errorf("invalid token")
 	}
 
 	claims, ok := token.Claims.(jwt.MapClaims)
@@ -367,8 +382,6 @@ func (v *JWTValidator) ValidateToken(tokenString string) (jwt.MapClaims, error) 
 		return nil, fmt.Errorf("invalid token_use claim, expected 'access'")
 	}
 
-	// Verify signature (simplified - in production, use proper JWT verification)
-	// For now, we'll do basic validation
 	if debug {
 		log.Println("[DEBUG] Token validation successful")
 	}
@@ -376,10 +389,52 @@ func (v *JWTValidator) ValidateToken(tokenString string) (jwt.MapClaims, error) 
 	return claims, nil
 }
 
+func (v *JWTValidator) signingKey(token *jwt.Token) (any, error) {
+	if token.Method != jwt.SigningMethodRS256 {
+		return nil, fmt.Errorf("unexpected signing method: %s", token.Method.Alg())
+	}
+
+	kid, ok := token.Header["kid"].(string)
+	if !ok || kid == "" {
+		return nil, fmt.Errorf("missing key ID")
+	}
+
+	keys, _, err := v.loadJWKS(false)
+	if err != nil {
+		return nil, err
+	}
+	if key, ok := keys[kid]; ok {
+		return key, nil
+	}
+
+	// A missing kid may indicate that Keycloak rotated its signing key. Refresh
+	// once before rejecting the token.
+	keys, _, err = v.loadJWKS(true)
+	if err != nil {
+		return nil, err
+	}
+	if key, ok := keys[kid]; ok {
+		return key, nil
+	}
+
+	return nil, fmt.Errorf("signing key not found for kid %q", kid)
+}
+
 func (v *JWTValidator) GetJWKS() ([]byte, error) {
-	// Check cache
-	if time.Now().Before(v.cacheTTL) && v.jwksCache != nil {
-		return json.Marshal(v.jwksCache)
+	_, body, err := v.loadJWKS(false)
+	return body, err
+}
+
+func (v *JWTValidator) loadJWKS(forceRefresh bool) (map[string]*rsa.PublicKey, []byte, error) {
+	if !forceRefresh {
+		v.jwksMu.RLock()
+		if time.Now().Before(v.cacheTTL) && v.jwksCache != nil && len(v.jwksBody) > 0 {
+			keys := v.jwksCache
+			body := append([]byte(nil), v.jwksBody...)
+			v.jwksMu.RUnlock()
+			return keys, body, nil
+		}
+		v.jwksMu.RUnlock()
 	}
 
 	if debug {
@@ -393,28 +448,84 @@ func (v *JWTValidator) GetJWKS() ([]byte, error) {
 
 	resp, err := http.Get(url)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch JWKS: %w", err)
+		return nil, nil, fmt.Errorf("failed to fetch JWKS: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("JWKS request failed with status %d: %s", resp.StatusCode, string(body))
+		return nil, nil, fmt.Errorf("JWKS request failed with status %d: %s", resp.StatusCode, string(body))
 	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read JWKS response: %w", err)
+		return nil, nil, fmt.Errorf("failed to read JWKS response: %w", err)
 	}
+
+	keys, err := parseJWKS(body)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	v.jwksMu.Lock()
+	v.jwksCache = keys
+	v.jwksBody = append([]byte(nil), body...)
+	v.cacheTTL = time.Now().Add(1 * time.Hour)
+	v.jwksMu.Unlock()
 
 	if debug {
 		log.Println("[DEBUG] JWKS fetched successfully")
 	}
 
-	// Cache for 1 hour
-	v.cacheTTL = time.Now().Add(1 * time.Hour)
+	return keys, body, nil
+}
 
-	return body, nil
+func parseJWKS(body []byte) (map[string]*rsa.PublicKey, error) {
+	var jwks JWKSResponse
+	if err := json.Unmarshal(body, &jwks); err != nil {
+		return nil, fmt.Errorf("failed to parse JWKS: %w", err)
+	}
+
+	keys := make(map[string]*rsa.PublicKey)
+	for _, jwk := range jwks.Keys {
+		if jwk.Kid == "" || jwk.Kty != "RSA" || (jwk.Use != "" && jwk.Use != "sig") || (jwk.Alg != "" && jwk.Alg != jwt.SigningMethodRS256.Alg()) {
+			continue
+		}
+
+		key, err := rsaPublicKeyFromJWK(jwk)
+		if err != nil {
+			return nil, fmt.Errorf("invalid RSA JWK %q: %w", jwk.Kid, err)
+		}
+		keys[jwk.Kid] = key
+	}
+
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("JWKS contains no supported RSA signing keys")
+	}
+
+	return keys, nil
+}
+
+func rsaPublicKeyFromJWK(jwk JWKSKey) (*rsa.PublicKey, error) {
+	nBytes, err := base64.RawURLEncoding.DecodeString(jwk.N)
+	if err != nil {
+		return nil, fmt.Errorf("invalid modulus: %w", err)
+	}
+	eBytes, err := base64.RawURLEncoding.DecodeString(jwk.E)
+	if err != nil {
+		return nil, fmt.Errorf("invalid exponent: %w", err)
+	}
+
+	n := new(big.Int).SetBytes(nBytes)
+	e := new(big.Int).SetBytes(eBytes)
+	if n.Sign() <= 0 {
+		return nil, fmt.Errorf("modulus must be positive")
+	}
+	if !e.IsInt64() || e.Int64() < 3 || e.Int64()%2 == 0 {
+		return nil, fmt.Errorf("invalid RSA exponent")
+	}
+
+	return &rsa.PublicKey{N: n, E: int(e.Int64())}, nil
 }
 
 // Simplified SHA256 hashing for code challenge
@@ -424,6 +535,10 @@ func hashCodeVerifier(verifier string) string {
 }
 
 func readEnv(key string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+
 	// Try to read .env file from different possible locations
 	possiblePaths := []string{
 		".env",
